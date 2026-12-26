@@ -129,6 +129,7 @@ dependencies {
 
     implementation(libs.jackson.core)
     implementation(libs.serialization)
+    implementation(libs.serialization.okio)
 
     implementation(libs.okhttp)
     implementation(libs.bundles.room)

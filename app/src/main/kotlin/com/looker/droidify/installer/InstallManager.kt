@@ -3,10 +3,10 @@ package com.looker.droidify.installer
 import android.content.Context
 import android.util.Log
 import com.looker.droidify.data.model.PackageName
-import com.looker.droidify.database.Database
+import com.looker.droidify.datastore.Settings
 import com.looker.droidify.datastore.SettingsRepository
-import com.looker.droidify.datastore.get
 import com.looker.droidify.datastore.model.InstallerType
+import com.looker.droidify.datastore.model.LegacyInstallerComponent
 import com.looker.droidify.installer.installers.FallbackInstaller
 import com.looker.droidify.installer.installers.Installer
 import com.looker.droidify.installer.installers.LegacyInstaller
@@ -16,9 +16,6 @@ import com.looker.droidify.installer.installers.session.SessionInstaller
 import com.looker.droidify.installer.installers.shizuku.ShizukuInstaller
 import com.looker.droidify.installer.model.InstallItem
 import com.looker.droidify.installer.model.InstallState
-import com.looker.droidify.service.SyncService
-import com.looker.droidify.utility.common.Constants
-import com.looker.droidify.utility.common.cache.Cache
 import com.looker.droidify.utility.common.extension.addAndCompute
 import com.looker.droidify.utility.common.extension.filter
 import com.looker.droidify.utility.common.extension.notificationManager
@@ -26,19 +23,19 @@ import com.looker.droidify.utility.common.extension.updateAsMutable
 import com.looker.droidify.utility.notifications.createInstallNotification
 import com.looker.droidify.utility.notifications.installNotification
 import com.looker.droidify.utility.notifications.removeInstallNotification
-import com.looker.droidify.utility.notifications.updatesAvailableNotification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class InstallManager(
     private val context: Context,
@@ -53,7 +50,7 @@ class InstallManager(
     // Cached installer for the current preference. Dhizuku holds a persistent privileged binding that
     // must survive across a whole install queue, so the instance is reused (and closed only when the
     // preference changes) instead of being recreated per item.
-    private var cachedInstaller: Pair<InstallerType, Installer>? = null
+    private var cachedInstaller: Triple<InstallerType, LegacyInstallerComponent?, Installer>? = null
 
     private val lock = Mutex()
 
@@ -64,10 +61,6 @@ class InstallManager(
 
     @Volatile
     private var restartRequested = false
-
-    private val skipSignature = settingsRepository.get { ignoreSignature }
-    private val installerPreference = settingsRepository.get { installerType }
-    private val deleteApkPreference = settingsRepository.get { deleteApkOnInstall }
     private val notificationManager by lazy { context.notificationManager }
 
     suspend operator fun invoke() = coroutineScope {
@@ -122,11 +115,12 @@ class InstallManager(
                 notificationManager?.installNotification(
                     packageName = item.packageName.name,
                     notification = context.createInstallNotification(
-                        appName = item.packageName.name,
+                        appName = item.appName,
                         state = InstallState.Installing,
                     ),
                 )
-                val installer = currentInstaller()
+                val settings = settingsRepository.getInitial()
+                val installer = currentInstaller(settings)
 
                 // restartInstall() cancels the in-flight attempt and we re-run THIS item in place, so
                 // a restart never advances the queue to the next app.
@@ -140,10 +134,12 @@ class InstallManager(
                     // service. Every other installer keeps the close-per-item behaviour.
                     val job = launch {
                         attempt = try {
-                            if (installer.keepAliveAcrossQueue) {
-                                installer.install(item)
-                            } else {
-                                installer.use { it.install(item) }
+                            withContext(Dispatchers.IO) {
+                                if (installer.keepAliveAcrossQueue) {
+                                    installer.install(item)
+                                } else {
+                                    installer.use { it.install(item) }
+                                }
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -161,27 +157,6 @@ class InstallManager(
                     activeInstall = null
                     result = if (job.isCancelled) InstallState.Failed else attempt
                 } while (restartRequested)
-                if (result == InstallState.Installed && installer !is LegacyInstaller) {
-                    if (deleteApkPreference.first()) {
-                        val apkFile = Cache.getReleaseFile(context, item.installFileName)
-                        apkFile.delete()
-                    }
-                }
-                if (result == InstallState.Installed && SyncService.autoUpdating) {
-                    val updates = Database.ProductAdapter.getUpdates(skipSignature.first())
-                    when {
-                        updates.isEmpty() -> {
-                            SyncService.autoUpdating = false
-                            notificationManager?.cancel(Constants.NOTIFICATION_ID_UPDATES)
-                        }
-                        updates.map { it.packageName } != SyncService.autoUpdateStartedFor -> {
-                            notificationManager?.notify(
-                                Constants.NOTIFICATION_ID_UPDATES,
-                                updatesAvailableNotification(context, updates),
-                            )
-                        }
-                    }
-                }
                 notificationManager?.removeInstallNotification(item.packageName.name)
                 updateState { put(item.packageName, result) }
                 currentQueue.remove(item.packageName.name)
@@ -192,7 +167,8 @@ class InstallManager(
     private fun CoroutineScope.uninstaller() = launch {
         uninstallItems.consumeEach {
             try {
-                currentInstaller().uninstall(it)
+                val settings = settingsRepository.getInitial()
+                withContext(Dispatchers.IO) { currentInstaller(settings).uninstall(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -205,15 +181,18 @@ class InstallManager(
         }
     }
 
-    private suspend fun currentInstaller(): Installer {
-        val type = installerPreference.first()
+    private suspend fun currentInstaller(settings: Settings): Installer {
+        val type = settings.installerType
+        val legacyComponent = settings.legacyInstallerComponent
         return lock.withLock {
-            cachedInstaller?.let { (cachedType, installer) ->
-                if (cachedType == type) return@withLock installer
+            cachedInstaller?.let { (cachedType, cachedLegacy, installer) ->
+                if (cachedType == type && (type != InstallerType.LEGACY || cachedLegacy == legacyComponent)) {
+                    return@withLock installer
+                }
                 installer.close()
             }
             val installer = when (type) {
-                InstallerType.LEGACY -> LegacyInstaller(context, settingsRepository)
+                InstallerType.LEGACY -> LegacyInstaller(context, legacyComponent)
                 InstallerType.SESSION -> SessionInstaller(context)
                 InstallerType.SHIZUKU ->
                     FallbackInstaller(context, ShizukuInstaller(context), SessionInstaller(context))
@@ -221,7 +200,7 @@ class InstallManager(
                 InstallerType.DHIZUKU ->
                     FallbackInstaller(context, DhizukuInstaller(context), SessionInstaller(context))
             }
-            cachedInstaller = type to installer
+            cachedInstaller = Triple(type, legacyComponent, installer)
             installer
         }
     }

@@ -5,7 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.os.Build
+import com.looker.droidify.InstallActivity
 import com.looker.droidify.R
 import com.looker.droidify.data.model.toPackageName
 import com.looker.droidify.installer.InstallManager
@@ -14,7 +14,6 @@ import com.looker.droidify.utility.common.Constants.NOTIFICATION_CHANNEL_INSTALL
 import com.looker.droidify.utility.common.createNotificationChannel
 import com.looker.droidify.utility.common.extension.getPackageName
 import com.looker.droidify.utility.common.extension.notificationManager
-import com.looker.droidify.utility.getParcelableCompat
 import com.looker.droidify.utility.getParcelableExtraCompat
 import com.looker.droidify.utility.notifications.createInstallNotification
 import com.looker.droidify.utility.notifications.installNotification
@@ -55,9 +54,10 @@ class SessionInstallerReceiver : BroadcastReceiver() {
      * a notification tap is a user gesture the system allows to launch the confirmation.
      */
     private fun promptUserAction(context: Context, statusIntent: Intent, promptIntent: Intent) {
-        runCatching { context.startActivity(promptIntent) }
+        val packageName = statusIntent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
+        runCatching { InstallActivity.launchPrompt(context, promptIntent, packageName?.toPackageName()) }
 
-        val packageName = statusIntent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME) ?: return
+        if (packageName == null) return
         val appName = context.packageManager.getPackageName(packageName)?.toString() ?: packageName
 
         context.createNotificationChannel(
@@ -94,19 +94,18 @@ class SessionInstallerReceiver : BroadcastReceiver() {
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         val isUninstall = intent.getBooleanExtra(ACTION_UNINSTALL, false)
 
-        val appName = packageManager.getPackageName(packageName)
-
         if (packageName != null) {
+            val appName = intent.getStringExtra(EXTRA_APP_NAME)
+                ?: packageManager.getPackageName(packageName)?.toString()
+                ?: packageName
             when (status) {
                 PackageInstaller.STATUS_SUCCESS -> {
                     notificationManager?.removeInstallNotification(packageName)
                     val notification = context.createInstallNotification(
-                        appName = (appName ?: packageName.substringAfterLast('.')).toString(),
+                        appName = appName,
                         state = InstallState.Installed,
                         isUninstall = isUninstall,
-                    ) {
-                        setTimeoutAfter(SUCCESS_TIMEOUT)
-                    }
+                    )
                     notificationManager?.installNotification(
                         packageName = packageName,
                         notification = notification,
@@ -121,7 +120,7 @@ class SessionInstallerReceiver : BroadcastReceiver() {
                 else -> {
                     installManager.remove(packageName.toPackageName())
                     val notification = context.createInstallNotification(
-                        appName = appName.toString(),
+                        appName = appName,
                         state = InstallState.Failed,
                         isUninstall = isUninstall,
                     ) {
@@ -138,7 +137,6 @@ class SessionInstallerReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_UNINSTALL = "action_uninstall"
-
-        private const val SUCCESS_TIMEOUT = 5_000L
+        const val EXTRA_APP_NAME = "app_name"
     }
 }
