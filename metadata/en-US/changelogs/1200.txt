@@ -1,0 +1,6 @@
+Droidify-DH v1.2.0 — synced with upstream Droid-ify 0.7.9.
+
+- Merged all upstream Droid-ify changes up to 0.7.9 (separate InstallActivity, IO-thread installs, improved sync/download cancellation, delete-APK-on-install toggle, Android 6/11/13 fixes, updated dependencies and translations)
+- Kept Dhizuku installer, privileged-installer fallback, persistent binding reuse, and restartable installs adapted to upstream's install flow
+
+AI-assisted fork — review before trusting. All credit for Droid-ify goes to LooKeR and its contributors.

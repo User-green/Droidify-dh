@@ -106,8 +106,6 @@
     <string name="install_types">Installation</string>
     <string name="installer">Installer</string>
     <string name="legacyInstallerComponent">Legacy installer component</string>
-    <string name="delete_apk_on_install">Delete APK on install</string>
-    <string name="delete_apk_on_install_summary">Automatically delete APK files after successful installation</string>
     <string name="unspecified">Unspecified</string>
     <string name="insufficient_storage">Insufficient space</string>
     <string name="insufficient_storage_DESC">There isn\'t enough free space to install this app</string>
@@ -123,10 +121,10 @@
     <string name="dhizuku_server_starting">Dhizuku server can take a few seconds to start; please wait</string>
     <string name="installer_fallback_warning">Advanced installer unavailable — using the default installer</string>
     <string name="installed">Installed</string>
+    <string name="installed_FORMAT">Installed %s</string>
     <string name="installing">Installing</string>
-    <string name="installation_failed">Installation failed</string>
+    <string name="installing_FORMAT">Installing %s…</string>
     <string name="installation_failed_DESC">Failed to install %s</string>
-    <string name="uninstalled_application">Uninstalled</string>
     <string name="uninstalled_application_DESC">%s has been uninstalled</string>
     <string name="integrity_check_error_DESC">Couldn\'t check integrity</string>
     <string name="invalid_address">Invalid address</string>
@@ -302,4 +300,6 @@
     <string name="scan_qr_code">Scan QR code</string>
     <string name="qr_camera_permission_required">Camera permission is required to scan QR codes</string>
     <string name="qr_scan_failed">Failed to scan QR code</string>
+    <string name="delete_apk_on_install">Delete APK on install</string>
+    <string name="delete_apk_on_install_summary">Automatically delete APK files after successful installation</string>
 </resources>
